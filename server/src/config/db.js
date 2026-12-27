@@ -57,8 +57,24 @@ export async function getPool() {
   if (poolInstance) return poolInstance;
 
   if (env.databaseUrl && !env.databaseUrl.startsWith('pglite://')) {
+    let connectionString = env.databaseUrl;
+    try {
+      const parsed = new URL(connectionString);
+      const sslMode = parsed.searchParams.get('sslmode');
+      if (
+        sslMode &&
+        ['prefer', 'require', 'verify-ca'].includes(sslMode) &&
+        !parsed.searchParams.has('uselibpqcompat')
+      ) {
+        parsed.searchParams.set('sslmode', 'verify-full');
+        connectionString = parsed.toString();
+      }
+    } catch {
+      // Keep raw connectionString if URL parsing fails
+    }
+
     poolInstance = new Pool({
-      connectionString: env.databaseUrl,
+      connectionString,
     });
     poolInstance.on('error', (err) => {
       console.error('Unexpected PostgreSQL pool error:', err);
