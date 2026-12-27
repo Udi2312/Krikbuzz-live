@@ -28,9 +28,25 @@ export default function App() {
   const [authError, setAuthError] = useState('');
   const [toast, setToast] = useState(null);
 
+  const showToast = useCallback((nextToast) => {
+    setToast(nextToast);
+    setTimeout(() => {
+      setToast((current) => (current === nextToast ? null : current));
+    }, 4500);
+  }, []);
+
+  const handleInAppWicketAlert = useCallback(
+    (msg) => {
+      showToast({ type: 'error', text: msg });
+    },
+    [showToast]
+  );
+
   const tabRefs = useRef([]);
   const { user, authLoading, login, signup, logout } = useAuth();
-  const { isSupported, enabled, toggleAlerts, notifyWicket } = useNotifications();
+  const { isSupported, enabled, toggleAlerts, notifyWicket } = useNotifications({
+    onInAppAlert: handleInAppWicketAlert,
+  });
 
   const handleWicket = useCallback(
     (ball) => {
@@ -51,19 +67,10 @@ export default function App() {
     showingCachedOffline,
   } = useMatchSocket('demo', { onWicket: handleWicket });
 
-  const showToast = useCallback((nextToast) => {
-    setToast(nextToast);
-    setTimeout(() => {
-      setToast((current) => (current === nextToast ? null : current));
-    }, 4000);
-  }, []);
-
   const handleToggleAlerts = useCallback(async () => {
     const res = await toggleAlerts();
     if (res?.message) {
-      showToast({ type: 'error', text: res.message });
-    } else if (res?.enabled) {
-      showToast({ type: 'success', text: 'Wicket alerts enabled!' });
+      showToast({ type: 'success', text: res.message });
     }
   }, [toggleAlerts, showToast]);
 
