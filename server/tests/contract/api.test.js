@@ -206,6 +206,13 @@ describe('Krikbuzz Live REST API contract', () => {
     expect(grounded.body.answer).toContain('V. Kohli');
     expect(grounded.body.answer).toContain('4');
 
+    const generalStatus = await request(app)
+      .post('/api/matches/demo/ask')
+      .send({ question: 'How is the match going?' });
+    expect(generalStatus.status).toBe(200);
+    expect(generalStatus.body.answer).toContain('IND');
+    expect(generalStatus.body.answer).toContain('4/0');
+
     const outOfScope = await request(app)
       .post('/api/matches/demo/ask')
       .send({ question: 'What is the weather forecast in Melbourne tomorrow?' });

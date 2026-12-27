@@ -11,10 +11,11 @@ export default defineConfig({
       manifest: {
         name: 'Krikbuzz Live',
         short_name: 'Krikbuzz',
-        description: 'Real-time cricket match centre with live predictions, fan chat, and grounded AI Q&A.',
-        theme_color: '#064e3b',
-        background_color: '#090d16',
+        description: 'Cricbuzz-style real-time cricket match centre with offline PWA scorecard.',
+        theme_color: '#009270',
+        background_color: '#f1f5f9',
         display: 'standalone',
+        start_url: '/',
         icons: [
           {
             src: '/icon.svg',
@@ -25,7 +26,22 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,ico}'],
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,webmanifest}'],
+        navigateFallback: '/index.html',
+        runtimeCaching: [
+          {
+            urlPattern: /^\/api\/matches/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'krikbuzz-api-matches',
+              networkTimeoutSeconds: 3,
+              expiration: {
+                maxEntries: 10,
+                maxAgeSeconds: 86400,
+              },
+            },
+          },
+        ],
       },
     }),
   ],

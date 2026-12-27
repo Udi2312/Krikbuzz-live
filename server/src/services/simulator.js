@@ -291,8 +291,8 @@ export async function bowlNextBall(matchId = 'demo', customPayload = null) {
   // 1. Broadcast ball IMMEDIATELY (non-blocking AI)
   await wsHub.broadcastBall(matchId, ballDto);
 
-  // 2. Fire-and-forget async AI commentary
-  generateBallCommentary(ballDto)
+  // 2. Fire-and-forget async AI commentary (only invoke LLM if fans are connected)
+  generateBallCommentary(ballDto, { useLlm: wsHub.hasSubscribers(matchId) })
     .then(async (commentary) => {
       if (!commentary) return;
       await query(

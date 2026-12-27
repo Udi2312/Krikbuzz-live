@@ -56,17 +56,22 @@ export async function publishMatchEvent(matchId, event) {
 export async function subscribeMatchEvents(onEvent) {
   if (!env.redisUrl || !subClient) return false;
 
-  await subClient.psubscribe('krikbuzz:match:*');
-  subClient.on('pmessage', (_pattern, channel, message) => {
-    try {
-      const matchId = channel.replace('krikbuzz:match:', '');
-      const event = JSON.parse(message);
-      onEvent(matchId, event);
-    } catch (err) {
-      console.error('Failed to parse Redis pub/sub message:', err);
-    }
-  });
-  return true;
+  try {
+    await subClient.psubscribe('krikbuzz:match:*');
+    subClient.on('pmessage', (_pattern, channel, message) => {
+      try {
+        const matchId = channel.replace('krikbuzz:match:', '');
+        const event = JSON.parse(message);
+        onEvent(matchId, event);
+      } catch (err) {
+        console.error('Failed to parse Redis pub/sub message:', err);
+      }
+    });
+    return true;
+  } catch (err) {
+    console.warn('Redis subscribe failed, continuing with local WS fan-out:', err.message);
+    return false;
+  }
 }
 
 /**

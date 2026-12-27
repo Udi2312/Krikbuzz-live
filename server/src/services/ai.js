@@ -11,7 +11,14 @@ function hasLlmKey() {
   return 'mock';
 }
 
-async function callLlm({ systemPrompt, userPrompt, temperature = 0.2, timeoutMs = 4000, jsonMode = false }) {
+async function callLlm({
+  systemPrompt,
+  userPrompt,
+  temperature = 0.2,
+  timeoutMs = 4000,
+  jsonMode = false,
+  geminiModel = env.geminiModel,
+}) {
   const provider = hasLlmKey();
   if (provider === 'mock') {
     throw new Error('MOCK_MODE');
@@ -52,11 +59,13 @@ async function callLlm({ systemPrompt, userPrompt, temperature = 0.2, timeoutMs 
     }
 
     if (provider === 'gemini') {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-        env.geminiApiKey
-      )}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        geminiModel
+      )}:generateContent?key=${encodeURIComponent(env.geminiApiKey)}`;
       const generationConfig = {
         temperature,
+        maxOutputTokens: 256,
+        thinkingConfig: { thinkingBudget: 0 },
       };
       if (jsonMode) {
         generationConfig.responseMimeType = 'application/json';
@@ -109,7 +118,21 @@ export function fallbackBallCommentary(ball) {
   return `${batter} works ${bowler} away cleanly for ${runsBat} ${runsBat === 1 ? 'run' : 'runs'}.`;
 }
 
-export async function generateBallCommentary(ballEvent) {
+let lastCommentaryLlmAt = 0;
+
+export async function generateBallCommentary(ballEvent, { useLlm = true } = {}) {
+  if (!useLlm) {
+    return fallbackBallCommentary(ballEvent);
+  }
+
+  const now = Date.now();
+  const isHighlight = ballEvent.isWicket || ballEvent.runsBat >= 4;
+  // Pace commentary calls so the simulator does not exhaust free-tier RPM/RPD
+  if (hasLlmKey() !== 'mock' && !isHighlight && now - lastCommentaryLlmAt < 15000) {
+    return fallbackBallCommentary(ballEvent);
+  }
+  lastCommentaryLlmAt = now;
+
   const systemPrompt =
     'You are a crisp cricket commentator. Write exactly ONE lively sentence (max 20 words) describing ONLY this delivery. Do not invent fielders, stadium names, or stats not in the input.';
 
@@ -131,6 +154,7 @@ export async function generateBallCommentary(ballEvent) {
       userPrompt: JSON.stringify(inputPayload),
       temperature: 0.5,
       timeoutMs: 4000,
+      geminiModel: env.geminiLiteModel,
     });
     return text || fallbackBallCommentary(ballEvent);
   } catch {
@@ -186,10 +210,12 @@ function deterministicAskMatch(question, matchFacts) {
     return REFUSAL_MESSAGE;
   }
 
-  const { batters, bowlers, inningsScorecards, overByOver, fallOfWickets, matchInfo } = matchFacts;
+  const { batters, bowlers, inningsScorecards, overByOver, fallOfWickets, recentBalls, matchInfo } = matchFacts;
   const currentInn =
     inningsScorecards.find((s) => s.innings === matchInfo.currentInnings) ||
     inningsScorecards[inningsScorecards.length - 1];
+  const inn1 = inningsScorecards.find((s) => s.innings === 1);
+  const inn2 = inningsScorecards.find((s) => s.innings === 2);
 
   // Top scorer / most runs
   if (/\b(top scorer|highest scorer|most runs|leading scorer|best batter|top batter)\b/.test(q)) {
@@ -221,10 +247,93 @@ function deterministicAskMatch(question, matchFacts) {
     return `In the latest over (Innings ${latestOver.innings}, Over ${latestOver.over}), ${latestOver.runs} runs were scored with ${latestOver.wickets} wicket${latestOver.wickets === 1 ? '' : 's'}.`;
   }
 
+  // Last ball / recent delivery
+  if (/\b(last ball|latest ball|previous ball|recent ball|what just happened)\b/.test(q)) {
+    const last = recentBalls?.[recentBalls.length - 1];
+    if (!last) return REFUSAL_MESSAGE;
+    const detail = last.isWicket
+      ? `a wicket (${last.batter} out)`
+      : last.extrasType
+      ? `${last.extrasType} (${last.totalRuns} run${last.totalRuns === 1 ? '' : 's'})`
+      : `${last.runsBat} run${last.runsBat === 1 ? '' : 's'}`;
+    return `Last ball (Over ${last.over}.${last.ballInOver}): ${last.bowler} to ${last.batter} — ${detail}.`;
+  }
+
+  // Who is batting / bowling right now
+  if (/\b(who('?s| is)? batting|current batter|on strike|at the crease)\b/.test(q)) {
+    const last = recentBalls?.[recentBalls.length - 1];
+    const notOut = batters.filter((b) => b.innings === matchInfo.currentInnings && !b.isOut);
+    if (notOut.length > 0) {
+      const list = notOut.slice(0, 2).map((b) => `${b.name} (${b.runs} off ${b.balls})`).join(' and ');
+      return `Currently batting: ${list}.`;
+    }
+    if (last) return `${last.batter} was last on strike.`;
+    return REFUSAL_MESSAGE;
+  }
+
+  if (/\b(who('?s| is)? bowling|current bowler)\b/.test(q)) {
+    const last = recentBalls?.[recentBalls.length - 1];
+    if (!last) return REFUSAL_MESSAGE;
+    const bw = bowlers.find((b) => b.name === last.bowler && b.innings === last.innings);
+    return bw
+      ? `${bw.name} is currently bowling (${bw.wickets}/${bw.runsConceded} in ${bw.overs} overs).`
+      : `${last.bowler} is currently bowling.`;
+  }
+
+  // Target / chase equation
+  if (/\b(target|runs needed|need to win|chasing|chase|equation)\b/.test(q)) {
+    if (!inn1) return REFUSAL_MESSAGE;
+    if (matchInfo.currentInnings === 1 || !inn2) {
+      return `Innings 1 is still underway (${inn1.runs}/${inn1.wickets} in ${inn1.overs} overs), so no target has been set yet.`;
+    }
+    const target = inn1.runs + 1;
+    const needed = Math.max(0, target - inn2.runs);
+    const ballsLeft = Math.max(0, matchInfo.maxOvers * 6 - inn2.legalBalls);
+    if (needed === 0) {
+      return `${matchInfo.teamB} reached the target of ${target}!`;
+    }
+    return `Target is ${target}. ${matchInfo.teamB} need ${needed} more run${needed === 1 ? '' : 's'} from ${ballsLeft} legal ball${ballsLeft === 1 ? '' : 's'}.`;
+  }
+
+  // Boundaries (fours / sixes)
+  if (/\b(six|sixes|four|fours|boundaries|boundary)\b/.test(q)) {
+    const totalFours = batters.reduce((sum, b) => sum + b.fours, 0);
+    const totalSixes = batters.reduce((sum, b) => sum + b.sixes, 0);
+    return `So far in the match: ${totalFours} four${totalFours === 1 ? '' : 's'} and ${totalSixes} six${totalSixes === 1 ? '' : 'es'}.`;
+  }
+
+  // General match status / "how is the match going" / summary / update
+  if (/\b(how('?s| is| was)? (the )?(match|game)|going|summary|overview|update|status|happening|situation|recap)\b/.test(q)) {
+    if (!currentInn) return REFUSAL_MESSAGE;
+    const battingTeam = currentInn.innings === 1 ? matchInfo.teamA : matchInfo.teamB;
+    const topBatter = batters.find((b) => b.innings === currentInn.innings) || batters[0];
+    const topBowler = bowlers.find((bw) => bw.innings === currentInn.innings) || bowlers[0];
+    const parts = [
+      `${matchInfo.title} is ${matchInfo.status} (Innings ${currentInn.innings}): ${battingTeam} are ${currentInn.runs}/${currentInn.wickets} in ${currentInn.overs} overs (CRR ${currentInn.runRate}).`,
+    ];
+    if (currentInn.innings === 2 && inn1) {
+      const target = inn1.runs + 1;
+      const needed = Math.max(0, target - currentInn.runs);
+      parts.push(`Chasing ${target} (${needed} needed).`);
+    }
+    if (topBatter) {
+      parts.push(`Top scorer: ${topBatter.name} (${topBatter.runs} off ${topBatter.balls}).`);
+    }
+    if (topBowler && topBowler.wickets > 0) {
+      parts.push(`Leading bowler: ${topBowler.name} (${topBowler.wickets}/${topBowler.runsConceded}).`);
+    }
+    return parts.join(' ');
+  }
+
   // Current score / run rate / overs / wickets
   if (/\b(score|total|wickets|overs|run rate|crr|how many runs)\b/.test(q)) {
     if (!currentInn) return REFUSAL_MESSAGE;
     return `${matchInfo.teamA} vs ${matchInfo.teamB} (Innings ${currentInn.innings}): ${currentInn.runs}/${currentInn.wickets} in ${currentInn.overs} overs (CRR ${currentInn.runRate}).`;
+  }
+
+  // Teams playing
+  if (/\b(teams|who is playing|which teams)\b/.test(q)) {
+    return `${matchInfo.teamA} vs ${matchInfo.teamB} — ${matchInfo.title} (${matchInfo.maxOvers}-over match).`;
   }
 
   // Fall of wickets
@@ -267,10 +376,11 @@ export async function askMatch(question, matchFacts) {
       systemPrompt,
       userPrompt,
       temperature: 0,
-      timeoutMs: 6000,
+      timeoutMs: 10000,
     });
     return answer || REFUSAL_MESSAGE;
-  } catch {
+  } catch (err) {
+    console.warn('Ask the Match LLM fallback:', err.message);
     return deterministicAskMatch(question, matchFacts);
   }
 }

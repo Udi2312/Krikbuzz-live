@@ -91,6 +91,11 @@ class WsHub {
     return this.rooms.get(matchId);
   }
 
+  hasSubscribers(matchId) {
+    const room = this.rooms.get(matchId);
+    return Boolean(room && room.size > 0);
+  }
+
   async handleConnection(ws, request) {
     const url = new URL(request.url, 'http://localhost');
     const matchId = url.searchParams.get('matchId') || 'demo';
@@ -183,6 +188,17 @@ class WsHub {
     for (const clientMeta of room) {
       const { ws } = clientMeta;
       if (ws.readyState !== WebSocket.OPEN) continue;
+
+      if (event.type === 'match_reset') {
+        clientMeta.lastSentSeq = 0;
+        if (clientMeta.state === 'REPLAYING') {
+          clientMeta.buffer = clientMeta.buffer.filter((e) => e.type !== 'ball');
+          clientMeta.buffer.push(event);
+          continue;
+        }
+        ws.send(payload);
+        continue;
+      }
 
       if (clientMeta.state === 'REPLAYING') {
         clientMeta.buffer.push(event);

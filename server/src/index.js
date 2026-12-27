@@ -20,7 +20,9 @@ async function bootstrap() {
   }
 
   server.listen(env.port, () => {
-    console.log(`Krikbuzz Live server listening on http://localhost:${env.port} (simulator=${env.enableSimulator})`);
+    console.log(
+      `Krikbuzz Live server listening on http://localhost:${env.port} (simulator=${env.enableSimulator}, llm=${env.llmProvider})`
+    );
   });
 
   const shutdown = async () => {

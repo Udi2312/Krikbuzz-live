@@ -137,17 +137,24 @@ export function useMatchSocket(matchId = 'demo', { onWicket } = {}) {
           const data = JSON.parse(evt.data);
 
           if (data.type === 'ball') {
-            lastSeqRef.current = Math.max(lastSeqRef.current, data.seq);
+            lastSeqRef.current = data.seq === 1 ? 1 : Math.max(lastSeqRef.current, data.seq);
             setBalls((prev) => {
-              if (prev.some((b) => b.seq === data.seq)) return prev;
-              const next = [...prev, data].sort((a, b) => a.seq - b.seq);
+              const isFreshMatch = data.seq === 1 && prev.some((b) => b.seq > 1);
+              if (!isFreshMatch && prev.some((b) => b.seq === data.seq)) return prev;
+              const next = isFreshMatch ? [data] : [...prev, data].sort((a, b) => a.seq - b.seq);
               setMatch((prevMatch) => {
                 if (!prevMatch) return prevMatch;
+                const inningsChanged = data.innings !== prevMatch.innings;
                 const updatedMatch = {
                   ...prevMatch,
+                  status: 'live',
                   innings: data.innings,
                   latestSeq: data.seq,
-                  currentStartedOver: Math.max(prevMatch.currentStartedOver || 0, data.over),
+                  currentStartedOver:
+                    isFreshMatch || inningsChanged
+                      ? data.over
+                      : Math.max(prevMatch.currentStartedOver || 0, data.over),
+                  target: data.innings === 1 ? null : prevMatch.target,
                   scorecard: {
                     ...prevMatch.scorecard,
                     runs: data.scorecard.runs,
@@ -198,6 +205,27 @@ export function useMatchSocket(matchId = 'demo', { onWicket } = {}) {
             setSummaries([]);
             setLeaderboard([]);
             setLastLeaderboardEvent(null);
+            setMatch((prevMatch) => {
+              if (!prevMatch) return prevMatch;
+              const resetState = {
+                ...prevMatch,
+                status: 'live',
+                innings: 1,
+                latestSeq: 0,
+                currentStartedOver: 0,
+                target: null,
+                scorecard: {
+                  runs: 0,
+                  wickets: 0,
+                  legalBalls: 0,
+                  overs: '0.0',
+                  runRate: 0,
+                  currentOver: 1,
+                },
+              };
+              saveOfflineCache(resetState, []);
+              return resetState;
+            });
             api
               .getMatches()
               .then((res) => {
