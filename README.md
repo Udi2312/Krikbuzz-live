@@ -1,12 +1,49 @@
 # Krikbuzz Live
 
-A mobile-first, real-time cricket match centre featuring an always-live ball simulator, sub-second WebSocket fan-out, zero-loss reconnect replay, over-bucket fan predictions with live leaderboard scoring, moderated rate-limited fan chat, grounded AI Q&A ("Ask the Match"), and PWA offline support.
+A mobile-first, Cricbuzz-style real-time cricket match centre built for concurrent fan traffic, featuring an always-live ball simulator, sub-second WebSocket fan-out, zero-loss reconnect replay, over-bucket fan predictions, moderated fan chat, grounded AI Q&A, and offline PWA scorecard support.
 
-## Architecture Overview
+## Features
 
-- **Frontend (`client/`)**: React 18 + Vite + Tailwind CSS + `vite-plugin-pwa`, featuring a sticky mobile-first scoreboard, reverse-chronological live ball feed with async AI commentary fade-in, next-over prediction panel, live leaderboard, moderated fan chat, voice-enabled "Ask the Match", and browser wicket alerts.
-- **Backend (`server/`)**: Node.js + Express + native `ws` WebSocket server, PostgreSQL (`pg` with in-process `@electric-sql/pglite` fallback for zero-dependency local dev/tests when `DATABASE_URL` is unset), and Redis (`ioredis` Pub/Sub + sliding-window rate limiter with in-memory fallback when `REDIS_URL` is unset).
-- **Horizontal Scaling (`docker-compose.yml` + `nginx.conf`)**: Runs `api-1` (`ENABLE_SIMULATOR=true`) and `api-2` (`ENABLE_SIMULATOR=false`) behind Nginx (`/api` and `/ws` with Upgrade headers), sharing state via PostgreSQL and broadcasting real-time events across instances via Redis Pub/Sub (`krikbuzz:match:<matchId>`).
+- **Live Match Centre & Ball Simulator**: Emits deliveries every 3 seconds (`demo` match: IND vs AUS, 5 overs/innings) with strict cricket math (wides/no-balls add runs without advancing overs) and seamless automatic match looping.
+- **Zero-Loss WebSocket Replay**: Native `ws` server on `/ws?matchId=<id>&since=<seq>` replays missed deliveries in strict ascending order with zero gaps or duplicates before resuming live updates.
+- **Over Predictions & Leaderboard**: Fans predict run buckets (`0-5`, `6-10`, `11+`) before an over begins (`+10` exact, `+3` adjacent, `0` miss) with DB-enforced over locks and uniqueness.
+- **Moderated Fan Chat**: Real-time chat with sliding-window rate limiting (`5` messages / `10s` → `429`) and synchronous toxicity moderation (`422`).
+- **Grounded AI ("Ask the Match" & Commentary)**: Non-blocking live ball commentary, end-of-innings 3-highlight AI summaries, and stats-grounded Q&A with Web Speech API voice input (supports Gemini, Groq, and offline deterministic mock mode).
+- **Mobile-First PWA**: Cricbuzz-inspired responsive UI (`375px+` mobile-first) with Workbox Service Worker caching, `localStorage` offline scorecard persistence, and browser wicket alerts.
+
+## Tech Stack
+
+- **Frontend**: React 18, Vite, Tailwind CSS, `vite-plugin-pwa`, Lucide Icons, Web Speech API
+- **Backend**: Node.js 20+, Express, native `ws`, `bcryptjs`, `jsonwebtoken`
+- **Database**: PostgreSQL (`pg` with in-process `@electric-sql/pglite` fallback for local dev/tests)
+- **Cache / PubSub**: Redis (`ioredis` with in-memory sliding-window fallback when `REDIS_URL` is unset)
+- **Testing**: Vitest, Supertest, `ws`
+
+## Repository Structure
+
+```text
+krikbuzz-live/
+├── ARCHITECTURE.md          # Detailed system design, WS replay, AI guardrails & scaling
+├── docker-compose.yml       # Postgres, Redis, 2x API instances + Nginx load balancer
+├── nginx.conf               # Reverse proxy for /api, /ws (Upgrade), and PWA static assets
+├── server/
+│   ├── db/schema.sql        # PostgreSQL DDL & indexes
+│   ├── src/
+│   │   ├── config/          # env, PostgreSQL/PGlite pool, Redis Pub/Sub & rate limiter
+│   │   ├── middleware/      # JWT auth, admin guard, chat rate limiter
+│   │   ├── routes/          # health, auth, matches, predictions, chat, ask
+│   │   └── services/        # cricket math, simulator, wsHub, predictions, stats, ai
+│   └── tests/
+│       ├── unit/            # cricket math & prediction unit tests
+│       ├── contract/        # full REST API contract suite
+│       └── load/            # 50-client WS latency (<1s) & reconnect replay test
+└── client/
+    ├── vite.config.js       # Vite + vite-plugin-pwa Workbox configuration
+    └── src/
+        ├── api/             # Fetch wrapper with Bearer auth
+        ├── hooks/           # useAuth, useMatchSocket, useNotifications
+        └── components/      # Scoreboard, BallFeed, PredictionPanel, Leaderboard, FanChat, AskMatch
+```
 
 ## Setup & Running Locally
 
@@ -14,10 +51,13 @@ A mobile-first, real-time cricket match centre featuring an always-live ball sim
 ```bash
 cd server
 cp .env.example .env
-# Optional: omit DATABASE_URL/REDIS_URL in .env for instant in-process PGlite + in-memory Redis fallback
 npm install
 npm start
 ```
+The server starts on `http://localhost:4000` (with WebSocket endpoint at `ws://localhost:4000/ws`).
+- **Zero-config local mode**: Leave `DATABASE_URL` and `REDIS_URL` blank in `server/.env` to use the built-in in-process PGlite database and in-memory rate limiter.
+- **External Postgres / Redis**: Set `DATABASE_URL` (e.g. Neon Postgres) and `REDIS_URL` (e.g. Upstash `rediss://...`).
+- **Live AI**: Set `LLM_PROVIDER=gemini` with `GEMINI_API_KEY=...` (or `LLM_PROVIDER=groq` with `GROQ_API_KEY=...`). Defaults to `mock` offline mode.
 
 ### 2. Client
 ```bash
@@ -27,41 +67,33 @@ npm run dev
 ```
 Open `http://localhost:5173`. Vite proxies `/api` and `/ws` to `http://localhost:4000`.
 
-### 3. Docker Compose (Multi-Instance G1 Setup)
+To test the production PWA and offline scorecard locally:
+```bash
+cd client
+npm run build
+npm run preview
+```
+
+### 3. Docker Compose (Multi-Instance Scaling)
+Spins up PostgreSQL 16, Redis 7, `api-1` (`ENABLE_SIMULATOR=true`), `api-2` (`ENABLE_SIMULATOR=false`), and Nginx load-balancing `/api` and `/ws`:
 ```bash
 docker compose up --build
 ```
-Open `http://localhost:8080`. Nginx load-balances across `api-1` and `api-2` backed by PostgreSQL 16 and Redis 7.
+Open `http://localhost:8080`.
 
 ## Automated Tests
 
-Run all unit, API contract, and 50-client WebSocket latency/replay load tests:
+Run the full unit, API contract, and 50-client WebSocket load test suite:
 ```bash
 cd server
 npm test
 ```
 
-Targeted test suites:
-- `npm run test:unit` — Cricket math (`cricket.test.js`) and prediction lock/scoring (`predictions.test.js`)
-- `npm run test:contract` — Supertest suite covering auth, simulation RBAC, replay, predictions, chat moderation/rate-limiting, and grounded Ask the Match (`api.test.js`)
-- `npm run test:load` — 50 concurrent `ws` clients (<1000ms fan-out) + 5-client disconnect/reconnect `?since=<seq>` zero-gap, zero-duplicate replay (`ws-load.test.js`)
+Run targeted suites:
+- `npm run test:unit` — Cricket math (`cricket.test.js`) and prediction scoring/locks (`predictions.test.js`)
+- `npm run test:contract` — Supertest REST contract tests (`api.test.js`)
+- `npm run test:load` — 50 concurrent WebSocket clients `<1000ms` fan-out & zero-gap reconnect replay (`ws-load.test.js`)
 
----
+## Architecture
 
-## Design Walkthrough
-
-### 1. How reconnecting fans get missed balls without gaps or duplicates
-When a client reconnects to `/ws?matchId=<id>&since=<lastSeq>`, `WsHub` (`server/src/services/wsHub.js`) immediately attaches the socket to the match room in `state = 'REPLAYING'` with an internal `buffer = []` and `lastSentSeq = since`. Any live deliveries broadcasted while the asynchronous PostgreSQL query (`SELECT * FROM balls WHERE match_id = $1 AND seq > $2 ORDER BY seq ASC`) is in flight are pushed into `socket.buffer` instead of being written to the socket. Once the DB rows are streamed to the client (updating `lastSentSeq = row.seq`), the hub sorts `socket.buffer` by `seq ASC`, sends only buffered balls where `item.seq > socket.lastSentSeq` (eliminating any overlap between the DB snapshot and concurrent live broadcasts), flushes non-ball events, and transitions the socket to `state = 'LIVE'`. Because `seq` is atomically incremented inside a PostgreSQL transaction (`SELECT ... FOR UPDATE` on `matches`), every delivery has a strict, gap-free total order.
-
-### 2. How AI hallucinations are prevented in "Ask the Match" and commentary
-- **Ask the Match (`services/stats.js` + `services/ai.js`)**: The LLM never sees free-form guesses or unverified context. First, `computeMatchFacts` queries PostgreSQL and deterministically aggregates innings scorecards, batter runs/balls/fours/sixes/strike rates, bowler overs/runs/wickets/economies, over-by-over totals, and fall of wickets. The LLM is invoked with `temperature: 0` and an explicit guardrail system prompt instructing it to answer *only* from `MATCH_DATA` JSON and reply `"I cannot answer that from the current match data."` for anything outside it (weather, external cricket history, unrecorded players). In offline/mock mode, a deterministic stat resolver enforces the exact same refusal rule.
-- **Live Ball Commentary**: Commentary generation is completely decoupled (`fire-and-forget`) from ball persistence and WebSocket broadcast so AI latency never delays live deliveries. The LLM receives *only* the single delivery's JSON with a strict one-sentence, max-20-word prompt forbidding invented fielders, venues, or external stats, backed by a 4000ms timeout and deterministic fallback template.
-
-### 3. What breaks first at 100,000 concurrent fans and how the architecture scales past it
-At 100,000 concurrent fans, **single-process Node.js WebSocket fan-out and TCP/file-descriptor saturation** break first: even with pre-serialized JSON payloads, iterating over 100k sockets in one event loop blocks `ws.send` backpressure buffers, saturates memory (~hundreds of MBs for socket buffers), and exhausts ephemeral ports/CPU on TLS termination. Secondary bottlenecks are **PostgreSQL connection exhaustion** if thousands of reconnecting clients hit `GET /balls` or DB replay simultaneously during a thundering herd, and **Redis Pub/Sub single-channel fan-out** if one process receives every chat/ball event.
-
-To scale past 100,000 concurrent fans:
-1. **Horizontally shard WebSocket edge nodes** behind L4/L7 load balancers (each holding 10k–25k connections) subscribed to Redis Pub/Sub or Kafka/NATS topics.
-2. **Cache recent balls in Redis (`Sorted Set` / `List` per match)** so `?since=<seq>` reconnect replays serve from Redis memory in sub-millisecond time instead of querying PostgreSQL, plus **jittered exponential backoff** on clients to prevent reconnect storms.
-3. **Read replicas + PgBouncer** for PostgreSQL reads (`GET /matches`, `GET /leaderboard`, `Ask the Match` stats), keeping the primary DB dedicated to atomic ball writes and predictions.
-4. **Edge/CDN caching** for static PWA assets and short-TTL (`1–2s`) caching on public read endpoints (`GET /matches`, `GET /leaderboard`).
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system architecture, WebSocket reconnect replay state machine, database schema, AI grounding & quota-pacing design, and 100k-fan scaling strategy.
