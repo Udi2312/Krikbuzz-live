@@ -1,6 +1,7 @@
 {
   "name": "krikbuzz-live-client",
   "version": "1.0.0",
+  "author": "Udit Bansal",
   "private": true,
   "type": "module",
   "scripts": {

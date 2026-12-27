@@ -97,3 +97,7 @@ Run targeted suites:
 ## Architecture
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system architecture, WebSocket reconnect replay state machine, database schema, AI grounding & quota-pacing design, and 100k-fan scaling strategy.
+
+---
+
+**Author**: Udit Bansal
