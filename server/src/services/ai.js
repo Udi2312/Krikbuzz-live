@@ -380,6 +380,27 @@ export async function askMatch(question, matchFacts) {
     });
     return answer || REFUSAL_MESSAGE;
   } catch (err) {
+    // If primary Gemini model hits 429/503, retry once on the higher-quota lite model
+    if (
+      hasLlmKey() === 'gemini' &&
+      env.geminiLiteModel &&
+      env.geminiLiteModel !== env.geminiModel &&
+      /429|503/.test(err.message)
+    ) {
+      try {
+        const liteAnswer = await callLlm({
+          systemPrompt,
+          userPrompt,
+          temperature: 0,
+          timeoutMs: 10000,
+          geminiModel: env.geminiLiteModel,
+        });
+        return liteAnswer || REFUSAL_MESSAGE;
+      } catch (liteErr) {
+        console.warn('Ask the Match LLM fallback:', liteErr.message);
+        return deterministicAskMatch(question, matchFacts);
+      }
+    }
     console.warn('Ask the Match LLM fallback:', err.message);
     return deterministicAskMatch(question, matchFacts);
   }
