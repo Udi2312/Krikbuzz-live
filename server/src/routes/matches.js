@@ -4,12 +4,13 @@ import { buildScorecard } from '../services/cricket.js';
 import { formatBallDto } from '../services/wsHub.js';
 import { requireAuth } from '../middleware/auth.js';
 import { requireAdmin } from '../middleware/requireAdmin.js';
-import { bowlNextBall, resetMatch } from '../services/simulator.js';
+import { bowlNextBall, maybeAdvanceServerlessDemo, resetMatch } from '../services/simulator.js';
 
 const router = Router();
 
 router.get('/', async (_req, res, next) => {
   try {
+    await maybeAdvanceServerlessDemo();
     const matchesRes = await query(
       `SELECT id, title, team_a, team_b, max_overs, status, current_innings, current_seq
        FROM matches

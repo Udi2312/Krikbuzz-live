@@ -374,3 +374,31 @@ export function stopSimulator() {
     resetTimeout = null;
   }
 }
+
+let lastServerlessTickAt = 0;
+
+/**
+ * On serverless platforms (Vercel) where persistent setInterval loops cannot run,
+ * advance the demo match at most once per simIntervalMs when polled by clients.
+ */
+export async function maybeAdvanceServerlessDemo() {
+  if (process.env.VERCEL !== '1') return;
+  const now = Date.now();
+  if (now - lastServerlessTickAt < env.simIntervalMs) return;
+  lastServerlessTickAt = now;
+
+  try {
+    const res = await query(`SELECT status, updated_at FROM matches WHERE id = 'demo'`);
+    const row = res.rows[0];
+    if (!row) return;
+    const elapsedMs = now - new Date(row.updated_at).getTime();
+
+    if (row.status === 'live' && elapsedMs >= env.simIntervalMs) {
+      await bowlNextBall('demo');
+    } else if (row.status === 'completed' && elapsedMs >= 6000) {
+      await resetMatch('demo');
+    }
+  } catch (err) {
+    console.warn('Serverless demo tick error:', err.message);
+  }
+}

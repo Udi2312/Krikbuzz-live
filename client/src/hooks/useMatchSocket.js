@@ -104,9 +104,79 @@ export function useMatchSocket(matchId = 'demo', { onWicket } = {}) {
     };
   }, [matchId]);
 
-  // WebSocket lifecycle with exponential backoff + ?since=<lastSeq> replay
+  // WebSocket lifecycle with exponential backoff + ?since=<lastSeq> replay,
+  // plus automatic HTTP polling fallback when WS is unavailable (e.g. Vercel serverless)
   useEffect(() => {
     let unmounted = false;
+    let pollTimer = null;
+
+    async function pollHttp() {
+      if (unmounted || !navigator.onLine) return;
+      try {
+        const [matchesRes, ballsRes, chatRes, lbRes] = await Promise.all([
+          api.getMatches(),
+          api.getBalls(matchId, lastSeqRef.current),
+          api.getChat(matchId),
+          api.getLeaderboard(matchId),
+        ]);
+        if (unmounted) return;
+
+        const targetMatch = (matchesRes.matches || []).find((m) => m.id === matchId) || null;
+        const newBalls = ballsRes.balls || [];
+
+        if (targetMatch) {
+          // Detect match reset on server (latestSeq dropped below our lastSeqRef)
+          if (targetMatch.latestSeq < lastSeqRef.current) {
+            lastSeqRef.current = 0;
+            const freshBallsRes = await api.getBalls(matchId, 0);
+            const freshBalls = freshBallsRes.balls || [];
+            lastSeqRef.current = freshBalls.reduce((m, b) => Math.max(m, b.seq), 0);
+            setBalls(freshBalls);
+            setSummaries(targetMatch.summaries || []);
+            saveOfflineCache(targetMatch, freshBalls);
+          } else if (newBalls.length > 0) {
+            lastSeqRef.current = Math.max(lastSeqRef.current, ...newBalls.map((b) => b.seq));
+            setBalls((prev) => {
+              const existingSeqs = new Set(prev.map((b) => b.seq));
+              const merged = [...prev, ...newBalls.filter((b) => !existingSeqs.has(b.seq))].sort(
+                (a, b) => a.seq - b.seq
+              );
+              saveOfflineCache(targetMatch, merged);
+              return merged;
+            });
+            const latestNew = newBalls[newBalls.length - 1];
+            if (latestNew?.isWicket && onWicketRef.current) {
+              onWicketRef.current(latestNew);
+            }
+          }
+          setMatch(targetMatch);
+          setSummaries(targetMatch.summaries || []);
+        }
+
+        setChatMessages(chatRes.messages || []);
+        setLeaderboard(lbRes.leaderboard || []);
+        setConnectionStatus('live');
+        setShowingCachedOffline(false);
+      } catch {
+        if (!unmounted && !navigator.onLine) {
+          setConnectionStatus('offline');
+          setShowingCachedOffline(true);
+        }
+      }
+    }
+
+    function startHttpPolling() {
+      if (pollTimer || unmounted) return;
+      pollHttp();
+      pollTimer = setInterval(pollHttp, 3000);
+    }
+
+    function stopHttpPolling() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
 
     function connect() {
       if (unmounted) return;
@@ -127,6 +197,7 @@ export function useMatchSocket(matchId = 'demo', { onWicket } = {}) {
       ws.onopen = () => {
         if (unmounted) return;
         reconnectAttemptRef.current = 0;
+        stopHttpPolling();
         setConnectionStatus('live');
         setShowingCachedOffline(false);
       };
@@ -244,9 +315,18 @@ export function useMatchSocket(matchId = 'demo', { onWicket } = {}) {
 
       ws.onclose = () => {
         if (unmounted) return;
-        setConnectionStatus(navigator.onLine ? 'reconnecting' : 'offline');
-        const delay = Math.min(10000, 1000 * Math.pow(1.6, reconnectAttemptRef.current));
+        if (!navigator.onLine) {
+          setConnectionStatus('offline');
+          return;
+        }
         reconnectAttemptRef.current += 1;
+        if (reconnectAttemptRef.current >= 2) {
+          // WebSocket endpoint unavailable (e.g. serverless deployment) -> use HTTP live polling
+          startHttpPolling();
+          return;
+        }
+        setConnectionStatus('reconnecting');
+        const delay = Math.min(10000, 1000 * Math.pow(1.6, reconnectAttemptRef.current));
         reconnectTimerRef.current = setTimeout(connect, delay);
       };
 
@@ -274,6 +354,7 @@ export function useMatchSocket(matchId = 'demo', { onWicket } = {}) {
 
     return () => {
       unmounted = true;
+      stopHttpPolling();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
       clearTimeout(reconnectTimerRef.current);
