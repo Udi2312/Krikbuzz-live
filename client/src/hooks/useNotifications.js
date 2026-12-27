@@ -8,12 +8,18 @@ export function useNotifications() {
   const [permission, setPermission] = useState(() => (isSupported ? Notification.permission : 'denied'));
 
   const toggleAlerts = useCallback(async () => {
-    if (!isSupported) return false;
+    if (!isSupported) {
+      return {
+        enabled: false,
+        reason: 'unsupported',
+        message: 'On iOS/mobile, add this PWA to your Home Screen to enable wicket alerts.',
+      };
+    }
 
     if (enabled) {
       setEnabled(false);
       localStorage.setItem('krikbuzz_wicket_alerts', 'false');
-      return false;
+      return { enabled: false };
     }
 
     let perm = Notification.permission;
@@ -25,9 +31,13 @@ export function useNotifications() {
     if (perm === 'granted') {
       setEnabled(true);
       localStorage.setItem('krikbuzz_wicket_alerts', 'true');
-      return true;
+      return { enabled: true };
     }
-    return false;
+    return {
+      enabled: false,
+      reason: 'denied',
+      message: 'Notifications are blocked. Enable them in your browser site settings.',
+    };
   }, [enabled, isSupported]);
 
   const notifyWicket = useCallback(

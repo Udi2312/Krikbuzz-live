@@ -58,6 +58,15 @@ export default function App() {
     }, 4000);
   }, []);
 
+  const handleToggleAlerts = useCallback(async () => {
+    const res = await toggleAlerts();
+    if (res?.message) {
+      showToast({ type: 'error', text: res.message });
+    } else if (res?.enabled) {
+      showToast({ type: 'success', text: 'Wicket alerts enabled!' });
+    }
+  }, [toggleAlerts, showToast]);
+
   async function handleAuthSubmit(e) {
     e.preventDefault();
     setAuthError('');
@@ -104,7 +113,7 @@ export default function App() {
         onLogout={logout}
         alertsEnabled={enabled}
         alertsSupported={isSupported}
-        onToggleAlerts={toggleAlerts}
+        onToggleAlerts={handleToggleAlerts}
       />
 
       {toast && (

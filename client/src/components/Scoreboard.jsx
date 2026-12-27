@@ -92,22 +92,26 @@ export default function Scoreboard({
               </span>
             </span>
 
-            {alertsSupported && (
-              <button
-                type="button"
-                onClick={onToggleAlerts}
-                aria-label={alertsEnabled ? 'Disable wicket alerts' : 'Enable wicket alerts'}
-                title={alertsEnabled ? 'Wicket Alerts On' : 'Wicket Alerts Off'}
-                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-white ${
-                  alertsEnabled
-                    ? 'bg-white text-[#009270]'
-                    : 'bg-[#007a5e] text-white hover:bg-[#006b52]'
-                }`}
-              >
-                {alertsEnabled ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
-                <span className="hidden sm:inline">Alerts</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={onToggleAlerts}
+              aria-label={alertsEnabled ? 'Disable wicket alerts' : 'Enable wicket alerts'}
+              title={
+                !alertsSupported
+                  ? 'Install PWA to Home Screen for wicket alerts'
+                  : alertsEnabled
+                  ? 'Wicket Alerts On'
+                  : 'Wicket Alerts Off'
+              }
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-white ${
+                alertsEnabled
+                  ? 'bg-white text-[#009270]'
+                  : 'bg-[#007a5e] text-white hover:bg-[#006b52]'
+              }`}
+            >
+              {alertsEnabled ? <Bell className="h-3.5 w-3.5" /> : <BellOff className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">Alerts</span>
+            </button>
 
             {user ? (
               <button
